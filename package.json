@@ -1,0 +1,25 @@
+{
+  "name": "lead-hunter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local business prospecting radar (Google Maps scraper, website/automation auditor, AI insights via OmniRoute & mini-CRM)",
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run build -w shared && concurrently -n api,web -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
+    "dev:server": "npm run build -w shared && npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w shared && npm run build -w web && npm run build -w server",
+    "start": "node server/dist/index.js",
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w web",
+    "test": "npm run build -w shared && npm run test -w server",
+    "playwright:install": "npx playwright install chromium"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3"
+  }
+}

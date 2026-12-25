@@ -1,0 +1,28 @@
+services:
+  leadhunter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    shm_size: "1gb"
+    ports:
+      # No Coolify com acesso apenas via Tailscale, você pode bindar no IP Tailscale
+      # ou deixar só o proxy interno / porta exposta conforme sua configuração.
+      - "${LEADHUNTER_PORT:-3001}:3001"
+    environment:
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATA_DIR: /app/data
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://127.0.0.1:20128/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
+      PLAYWRIGHT_HEADLESS: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - leadhunter_data:/app/data
+
+volumes:
+  leadhunter_data:
