@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  FolderCheck,
   Loader2,
   MessageCircle,
   Plus,
@@ -485,6 +486,14 @@ export function LeadsPage({
                               className="h-3.5 w-3.5 text-indigo-500 shrink-0"
                               aria-label="Possui insight IA"
                             />
+                          )}
+                          {lead.dossier && (
+                            <span title="Pasta / PDF pronto">
+                              <FolderCheck
+                                className="h-3.5 w-3.5 text-emerald-600 shrink-0"
+                                aria-label="Pasta e PDF prontos"
+                              />
+                            </span>
                           )}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate mt-0.5">

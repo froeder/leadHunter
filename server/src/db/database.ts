@@ -122,6 +122,21 @@ export function runMigrations(db: DatabaseSync): void {
       FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS lead_dossiers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL UNIQUE,
+      folder_name TEXT NOT NULL,
+      anchor_whatsapp_message TEXT NOT NULL,
+      include_site_preview INTEGER NOT NULL DEFAULT 0,
+      include_automation_flow INTEGER NOT NULL DEFAULT 0,
+      include_review_replies INTEGER NOT NULL DEFAULT 0,
+      plan_json TEXT NOT NULL,
+      files_json TEXT NOT NULL DEFAULT '[]',
+      model_used TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

@@ -2,6 +2,7 @@ import {
   ArrowRight,
   BellRing,
   Flame,
+  FolderCheck,
   Radar,
   Search,
   Sparkles,
@@ -189,6 +190,7 @@ export function DashboardPage({
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-sm text-slate-900 truncate">{lead.name}</span>
                       {lead.insight && <Sparkles className="h-3.5 w-3.5 text-indigo-500 shrink-0" />}
+                      {lead.dossier && <FolderCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span>{lead.category || 'Comércio local'}</span>

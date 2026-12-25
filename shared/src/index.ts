@@ -121,6 +121,88 @@ export interface LeadInsight {
   createdAt: string;
 }
 
+export interface DossierActionStep {
+  title: string;
+  description: string;
+  expectedImpact: string;
+}
+
+export interface DossierReviewReply {
+  author: string;
+  originalSnippet: string;
+  suggestedReply: string;
+}
+
+export interface DossierWhatsappTurn {
+  sender: 'client' | 'bot';
+  text: string;
+  delayLabel?: string;
+}
+
+export interface DossierAutomationStep {
+  step: string;
+  detail: string;
+}
+
+export interface DossierSiteBlueprint {
+  palette: 'rose' | 'teal' | 'amber' | 'terracotta' | 'navy' | 'indigo';
+  tagline: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  ctaLabel: string;
+  services: Array<{ title: string; description: string }>;
+  highlights: string[];
+  aboutText: string;
+}
+
+export interface DossierPlan {
+  headline: string;
+  executiveSummary: string;
+  currentStrengths: string[];
+  missedOpportunities: Array<{ title: string; businessImpact: string }>;
+  actionPlan: DossierActionStep[];
+  googleTips: string[];
+  reviewReplies: DossierReviewReply[];
+  siteBlueprint: DossierSiteBlueprint | null;
+  automationFlow: {
+    title: string;
+    subtitle: string;
+    conversation: DossierWhatsappTurn[];
+    steps: DossierAutomationStep[];
+  } | null;
+  deliveryMessage: string;
+  followupMessage: string;
+}
+
+export interface DossierFileInfo {
+  name: string;
+  label: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'pdf' | 'html' | 'image' | 'markdown';
+}
+
+export interface LeadDossier {
+  id: number;
+  leadId: number;
+  folderName: string;
+  anchorWhatsappMessage: string;
+  includeSitePreview: boolean;
+  includeAutomationFlow: boolean;
+  includeReviewReplies: boolean;
+  plan: DossierPlan;
+  files: DossierFileInfo[];
+  modelUsed: string;
+  createdAt: string;
+}
+
+export interface GenerateDossierInput {
+  whatsappMessage?: string;
+  includeSitePreview?: boolean;
+  includeAutomationFlow?: boolean;
+  includeReviewReplies?: boolean;
+}
+
 export interface Lead {
   id: number;
   externalKey: string;
@@ -149,6 +231,7 @@ export interface Lead {
   updatedAt: string;
   audit: LeadAudit | null;
   insight: LeadInsight | null;
+  dossier: LeadDossier | null;
 }
 
 export interface JobLogEntry {

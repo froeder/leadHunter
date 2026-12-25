@@ -12,6 +12,11 @@ import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerJobRoutes } from './routes/jobs.js';
 import { registerLeadRoutes } from './routes/leads.js';
 import { registerSettingsRoutes } from './routes/settings.js';
+import {
+  DossierService,
+  PlaywrightDossierRenderer,
+  type DossierRenderAdapter,
+} from './services/dossier.js';
 import { JobQueue } from './services/jobQueue.js';
 import { GoogleMapsPlaywrightScraper, type ScraperProvider } from './services/scraper.js';
 
@@ -20,11 +25,14 @@ export interface AppContext {
   db: DatabaseSync;
   repo: LeadRepository;
   queue: JobQueue;
+  dossiers: DossierService;
 }
 
 export interface CreateAppOptions {
   config: ServerConfig;
   scraper?: ScraperProvider;
+  dossierRenderer?: DossierRenderAdapter;
+  dossierFetch?: typeof fetch;
   logger?: boolean;
 }
 
@@ -36,6 +44,12 @@ export async function createApp(options: CreateAppOptions): Promise<AppContext> 
 
   const scraper = options.scraper ?? new GoogleMapsPlaywrightScraper(config.playwrightHeadless);
   const queue = new JobQueue(repo, scraper);
+  const dossiers = new DossierService(
+    repo,
+    config.dataDir,
+    options.dossierRenderer ?? new PlaywrightDossierRenderer(config.playwrightHeadless),
+    options.dossierFetch,
+  );
 
   const app = Fastify({
     logger: options.logger ?? true,
@@ -56,7 +70,7 @@ export async function createApp(options: CreateAppOptions): Promise<AppContext> 
   registerAuth(app, config.appPassword);
   registerDashboardRoutes(app, repo);
   registerJobRoutes(app, repo, queue);
-  registerLeadRoutes(app, repo, queue);
+  registerLeadRoutes(app, repo, queue, dossiers);
   registerSettingsRoutes(app, repo, queue);
 
   // Serve built React SPA when present (production / Coolify container)
@@ -79,5 +93,5 @@ export async function createApp(options: CreateAppOptions): Promise<AppContext> 
     });
   }
 
-  return { app, db, repo, queue };
+  return { app, db, repo, queue, dossiers };
 }

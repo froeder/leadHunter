@@ -4,6 +4,7 @@ import type {
   CreateManualLeadInput,
   CrmStatus,
   DashboardStats,
+  GenerateDossierInput,
   JobEventPayload,
   Lead,
   LeadFilters,
@@ -118,6 +119,26 @@ export const api = {
     request<Lead>(`/api/leads/${id}/audit`, { method: 'POST' }),
   generateInsight: (id: number) =>
     request<Lead>(`/api/leads/${id}/insight`, { method: 'POST' }),
+  generateDossier: (id: number, input: GenerateDossierInput) =>
+    request<Lead>(`/api/leads/${id}/dossier`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteDossier: (id: number) =>
+    request<{ ok: boolean }>(`/api/leads/${id}/dossier`, { method: 'DELETE' }),
+  dossierFileUrl: (id: number, filename: string, download = false, cacheBust?: string) => {
+    const params = new URLSearchParams();
+    if (download) params.set('download', '1');
+    if (cacheBust) params.set('v', cacheBust);
+    const token = getAuthToken();
+    if (token) params.set('token', token);
+    const qs = params.toString();
+    return `/api/leads/${id}/dossier/files/${encodeURIComponent(filename)}${qs ? `?${qs}` : ''}`;
+  },
+  dossierZipUrl: (id: number) => {
+    const token = getAuthToken();
+    return `/api/leads/${id}/dossier/download.zip${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  },
 
   batchAudit: (ids: number[]) =>
     request<{ succeeded: number; failed: number }>('/api/leads/batch/audit', {

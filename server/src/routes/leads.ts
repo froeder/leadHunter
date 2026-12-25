@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -13,8 +14,10 @@ import {
 import type { LeadRepository } from '../db/repository.js';
 import { classifyWebsiteUrl } from '../services/auditor.js';
 import { leadsToCsv } from '../services/csv.js';
+import type { DossierService } from '../services/dossier.js';
 import type { JobQueue } from '../services/jobQueue.js';
 import { calculateLeadScore } from '../services/scoring.js';
+import { buildZipBuffer } from '../services/zip.js';
 
 const updateLeadSchema = z.object({
   crmStatus: z.enum(CRM_STATUSES).optional(),
@@ -47,6 +50,13 @@ const batchIdsSchema = z.object({
 const batchStatusSchema = z.object({
   ids: z.array(z.coerce.number().int().positive()).min(1).max(200),
   crmStatus: z.enum(CRM_STATUSES),
+});
+
+const generateDossierSchema = z.object({
+  whatsappMessage: z.string().max(4000).optional(),
+  includeSitePreview: z.boolean().optional(),
+  includeAutomationFlow: z.boolean().optional(),
+  includeReviewReplies: z.boolean().optional(),
 });
 
 function parseFilters(query: Record<string, unknown>): LeadFilters {
@@ -96,6 +106,7 @@ export function registerLeadRoutes(
   app: FastifyInstance,
   repo: LeadRepository,
   queue: JobQueue,
+  dossiers: DossierService,
 ): void {
   app.get('/api/leads', async (req) => {
     const filters = parseFilters(req.query as Record<string, unknown>);
@@ -188,6 +199,7 @@ export function registerLeadRoutes(
   app.delete('/api/leads/:id', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+    dossiers.deleteForLead(id);
     const deleted = repo.deleteLead(id);
     if (!deleted) return reply.code(404).send({ error: 'Lead não encontrado.' });
     return { ok: true };
@@ -216,6 +228,71 @@ export function registerLeadRoutes(
       const status = msg.includes('não encontrado') ? 404 : 502;
       return reply.code(status).send({ error: msg });
     }
+  });
+
+  app.post('/api/leads/:id/dossier', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+    const parsed = generateDossierSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Parâmetros inválidos para gerar o dossiê.' });
+    }
+    try {
+      const lead = await dossiers.generateForLead(id, parsed.data);
+      return lead;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = msg.includes('não encontrado') ? 404 : 502;
+      return reply.code(status).send({ error: msg });
+    }
+  });
+
+  app.get('/api/leads/:id/dossier/files/:filename', async (req, reply) => {
+    const { id: rawId, filename } = req.params as { id: string; filename: string };
+    const id = Number(rawId);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+
+    const resolved = dossiers.resolveDossierFile(id, filename);
+    if (!resolved) {
+      return reply.code(404).send({ error: 'Arquivo não encontrado na pasta deste lead.' });
+    }
+
+    const query = req.query as Record<string, unknown> | undefined;
+    const forceDownload = query?.download === '1' || query?.download === 'true';
+    const disposition = forceDownload ? 'attachment' : 'inline';
+    const downloadName =
+      resolved.fileInfo.name === 'diagnostico.pdf'
+        ? `${resolved.dossier.folderName}-diagnostico.pdf`
+        : resolved.fileInfo.name;
+
+    const buffer = fs.readFileSync(resolved.fullPath);
+    return reply
+      .header('Content-Type', resolved.fileInfo.mimeType)
+      .header('Content-Disposition', `${disposition}; filename="${downloadName}"`)
+      .send(buffer);
+  });
+
+  app.get('/api/leads/:id/dossier/download.zip', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+
+    const pack = dossiers.readAllDossierFilesForZip(id);
+    if (!pack) {
+      return reply.code(404).send({ error: 'Pasta de materiais ainda não gerada para este lead.' });
+    }
+
+    const zip = buildZipBuffer(pack.entries);
+    return reply
+      .header('Content-Type', 'application/zip')
+      .header('Content-Disposition', `attachment; filename="${pack.folderName}.zip"`)
+      .send(zip);
+  });
+
+  app.delete('/api/leads/:id/dossier', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+    dossiers.deleteForLead(id);
+    return { ok: true };
   });
 
   app.post('/api/leads/batch/audit', async (req, reply) => {
@@ -275,6 +352,7 @@ export function registerLeadRoutes(
     }
     let deleted = 0;
     for (const id of parsed.data.ids) {
+      dossiers.deleteForLead(id);
       if (repo.deleteLead(id)) deleted++;
     }
     return { deleted };

@@ -9,10 +9,13 @@ import {
   type CreateJobInput,
   type CrmStatus,
   type DashboardStats,
+  type DossierFileInfo,
+  type DossierPlan,
   type JobLogEntry,
   type JobStatus,
   type Lead,
   type LeadAudit,
+  type LeadDossier,
   type LeadFilters,
   type LeadInsight,
   type OpportunityType,
@@ -45,6 +48,7 @@ export interface UpsertLeadData {
 
 export type SaveAuditData = Omit<LeadAudit, 'id' | 'leadId' | 'auditedAt'>;
 export type SaveInsightData = Omit<LeadInsight, 'id' | 'leadId' | 'createdAt'>;
+export type SaveDossierData = Omit<LeadDossier, 'id' | 'leadId' | 'createdAt'>;
 
 type Row = Record<string, unknown>;
 
@@ -491,6 +495,56 @@ export class LeadRepository {
     return this.getInsightByLeadId(leadId)!;
   }
 
+  updateInsightWhatsappMessage(leadId: number, whatsappMessage: string): void {
+    const trimmed = whatsappMessage.trim();
+    if (!trimmed) return;
+    this.db
+      .prepare('UPDATE lead_insights SET whatsapp_message = ? WHERE lead_id = ?')
+      .run(trimmed, leadId);
+  }
+
+  saveDossier(leadId: number, dossier: SaveDossierData): LeadDossier {
+    const now = nowIso();
+    this.db
+      .prepare(`
+        INSERT INTO lead_dossiers (
+          lead_id, folder_name, anchor_whatsapp_message,
+          include_site_preview, include_automation_flow, include_review_replies,
+          plan_json, files_json, model_used, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(lead_id) DO UPDATE SET
+          folder_name = excluded.folder_name,
+          anchor_whatsapp_message = excluded.anchor_whatsapp_message,
+          include_site_preview = excluded.include_site_preview,
+          include_automation_flow = excluded.include_automation_flow,
+          include_review_replies = excluded.include_review_replies,
+          plan_json = excluded.plan_json,
+          files_json = excluded.files_json,
+          model_used = excluded.model_used,
+          created_at = excluded.created_at
+      `)
+      .run(
+        leadId,
+        dossier.folderName,
+        dossier.anchorWhatsappMessage,
+        dossier.includeSitePreview ? 1 : 0,
+        dossier.includeAutomationFlow ? 1 : 0,
+        dossier.includeReviewReplies ? 1 : 0,
+        JSON.stringify(dossier.plan),
+        JSON.stringify(dossier.files),
+        dossier.modelUsed,
+        now,
+      );
+
+    this.db.prepare('UPDATE leads SET updated_at = ? WHERE id = ?').run(now, leadId);
+    return this.getDossierByLeadId(leadId)!;
+  }
+
+  deleteDossier(leadId: number): boolean {
+    const res = this.db.prepare('DELETE FROM lead_dossiers WHERE lead_id = ?').run(leadId);
+    return Number(res.changes) > 0;
+  }
+
   updateLeadScore(
     leadId: number,
     score: number,
@@ -780,6 +834,13 @@ export class LeadRepository {
     return row ? this.mapInsightRow(row) : null;
   }
 
+  private getDossierByLeadId(leadId: number): LeadDossier | null {
+    const row = this.db
+      .prepare('SELECT * FROM lead_dossiers WHERE lead_id = ?')
+      .get(leadId) as Row | undefined;
+    return row ? this.mapDossierRow(row) : null;
+  }
+
   private hydrateLeads(rows: Row[]): Lead[] {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => Number(r.id));
@@ -799,6 +860,14 @@ export class LeadRepository {
       .all(...ids) as Row[];
     for (const r of insightRows) {
       insightsMap.set(Number(r.lead_id), this.mapInsightRow(r));
+    }
+
+    const dossiersMap = new Map<number, LeadDossier>();
+    const dossierRows = this.db
+      .prepare(`SELECT * FROM lead_dossiers WHERE lead_id IN (${placeholders})`)
+      .all(...ids) as Row[];
+    for (const r of dossierRows) {
+      dossiersMap.set(Number(r.lead_id), this.mapDossierRow(r));
     }
 
     const tagsMap = new Map<number, string[]>();
@@ -843,6 +912,7 @@ export class LeadRepository {
         updatedAt: String(row.updated_at),
         audit: auditsMap.get(id) ?? null,
         insight: insightsMap.get(id) ?? null,
+        dossier: dossiersMap.get(id) ?? null,
       };
     });
   }
@@ -935,6 +1005,34 @@ export class LeadRepository {
       pitchAngle: String(row.pitch_angle),
       whatsappMessage: String(row.whatsapp_message),
       inPersonScript: String(row.in_person_script),
+      modelUsed: String(row.model_used),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  private mapDossierRow(row: Row): LeadDossier {
+    return {
+      id: Number(row.id),
+      leadId: Number(row.lead_id),
+      folderName: String(row.folder_name),
+      anchorWhatsappMessage: String(row.anchor_whatsapp_message),
+      includeSitePreview: Boolean(row.include_site_preview),
+      includeAutomationFlow: Boolean(row.include_automation_flow),
+      includeReviewReplies: Boolean(row.include_review_replies),
+      plan: safeJsonParse<DossierPlan>(row.plan_json, {
+        headline: '',
+        executiveSummary: '',
+        currentStrengths: [],
+        missedOpportunities: [],
+        actionPlan: [],
+        googleTips: [],
+        reviewReplies: [],
+        siteBlueprint: null,
+        automationFlow: null,
+        deliveryMessage: '',
+        followupMessage: '',
+      }),
+      files: safeJsonParse<DossierFileInfo[]>(row.files_json, []),
       modelUsed: String(row.model_used),
       createdAt: String(row.created_at),
     };
