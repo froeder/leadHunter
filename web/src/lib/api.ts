@@ -14,6 +14,7 @@ import type {
   PaginatedLeads,
   SearchJob,
   UpdateLeadInput,
+  UpdatePricingInput,
 } from '@leadhunter/shared';
 
 const TOKEN_STORAGE_KEY = 'leadhunter_auth_token';
@@ -130,6 +131,11 @@ export const api = {
   generatePricing: (id: number, input: GeneratePricingInput) =>
     request<Lead>(`/api/leads/${id}/pricing`, {
       method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updatePricing: (id: number, input: UpdatePricingInput) =>
+    request<Lead>(`/api/leads/${id}/pricing`, {
+      method: 'PATCH',
       body: JSON.stringify(input),
     }),
   deletePricing: (id: number) =>

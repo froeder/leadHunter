@@ -207,6 +207,8 @@ export type PricingPositioning = 'ENTRY' | 'MARKET' | 'PREMIUM';
 
 export type PricingModelKind = 'ONE_TIME' | 'SUBSCRIPTION' | 'HYBRID' | 'ENTRY_DOOR';
 
+export type PricingDiscountScope = 'ALL' | 'SETUP_ONLY';
+
 export interface PricingModelOption {
   kind: PricingModelKind;
   name: string;
@@ -246,6 +248,9 @@ export interface PricingRecommendation {
   objectionHandlers: PricingObjection[];
   proposalWhatsappMessage: string;
   negotiationTips: string[];
+  discountPercent?: number;
+  discountScope?: PricingDiscountScope;
+  discountReason?: string;
 }
 
 export interface LeadPricing {
@@ -262,6 +267,148 @@ export interface LeadPricing {
 export interface GeneratePricingInput {
   positioning?: PricingPositioning;
   customScope?: string;
+}
+
+export interface UpdatePricingInput {
+  discountPercent?: number;
+  discountScope?: PricingDiscountScope;
+  discountReason?: string;
+  proposalWhatsappMessage?: string;
+}
+
+export interface DiscountedModelPrices {
+  pct: number;
+  scope: PricingDiscountScope;
+  baseSetupBrl: number;
+  finalSetupBrl: number;
+  setupSavingsBrl: number;
+  setupDiscountApplied: boolean;
+  baseMonthlyBrl: number;
+  finalMonthlyBrl: number;
+  monthlySavingsBrl: number;
+  monthlyDiscountApplied: boolean;
+  termMonths: number | null;
+  baseTermTotalBrl: number | null;
+  finalTermTotalBrl: number | null;
+  termSavingsBrl: number | null;
+  hasAnyDiscount: boolean;
+}
+
+export function clampDiscountPercent(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(90, Math.round(n * 10) / 10);
+}
+
+export function applyDiscountBrl(baseBrl: number, discountPercent: number): number {
+  const pct = clampDiscountPercent(discountPercent);
+  const safeBase = Math.max(0, Math.round(baseBrl));
+  if (pct <= 0 || safeBase <= 0) return safeBase;
+  return Math.max(0, Math.round(safeBase * (1 - pct / 100)));
+}
+
+export function computeDiscountedModelPrices(
+  model: Pick<PricingModelOption, 'setupPriceBrl' | 'monthlyPriceBrl' | 'minimumTermMonths'>,
+  discountPercent = 0,
+  discountScope: PricingDiscountScope = 'ALL',
+): DiscountedModelPrices {
+  const pct = clampDiscountPercent(discountPercent);
+  const scope: PricingDiscountScope = discountScope === 'SETUP_ONLY' ? 'SETUP_ONLY' : 'ALL';
+
+  const baseSetupBrl = Math.max(0, Math.round(model.setupPriceBrl));
+  const baseMonthlyBrl = Math.max(0, Math.round(model.monthlyPriceBrl));
+
+  const finalSetupBrl = pct > 0 && baseSetupBrl > 0 ? applyDiscountBrl(baseSetupBrl, pct) : baseSetupBrl;
+  const finalMonthlyBrl =
+    pct > 0 && scope === 'ALL' && baseMonthlyBrl > 0
+      ? applyDiscountBrl(baseMonthlyBrl, pct)
+      : baseMonthlyBrl;
+
+  const setupSavingsBrl = Math.max(0, baseSetupBrl - finalSetupBrl);
+  const monthlySavingsBrl = Math.max(0, baseMonthlyBrl - finalMonthlyBrl);
+  const setupDiscountApplied = setupSavingsBrl > 0;
+  const monthlyDiscountApplied = monthlySavingsBrl > 0;
+
+  const termMonths =
+    model.minimumTermMonths && model.minimumTermMonths > 0 && baseMonthlyBrl > 0
+      ? Math.round(model.minimumTermMonths)
+      : null;
+
+  const baseTermTotalBrl = termMonths !== null ? baseSetupBrl + baseMonthlyBrl * termMonths : null;
+  const finalTermTotalBrl = termMonths !== null ? finalSetupBrl + finalMonthlyBrl * termMonths : null;
+  const termSavingsBrl =
+    baseTermTotalBrl !== null && finalTermTotalBrl !== null
+      ? Math.max(0, baseTermTotalBrl - finalTermTotalBrl)
+      : null;
+
+  return {
+    pct,
+    scope,
+    baseSetupBrl,
+    finalSetupBrl,
+    setupSavingsBrl,
+    setupDiscountApplied,
+    baseMonthlyBrl,
+    finalMonthlyBrl,
+    monthlySavingsBrl,
+    monthlyDiscountApplied,
+    termMonths,
+    baseTermTotalBrl,
+    finalTermTotalBrl,
+    termSavingsBrl,
+    hasAnyDiscount: setupDiscountApplied || monthlyDiscountApplied,
+  };
+}
+
+export function computeItemizedTotals(
+  items: PricingLineItem[],
+  discountPercent = 0,
+  discountScope: PricingDiscountScope = 'ALL',
+): {
+  pct: number;
+  baseUniqueTotalBrl: number;
+  finalUniqueTotalBrl: number;
+  uniqueSavingsBrl: number;
+  baseMonthlyTotalBrl: number;
+  finalMonthlyTotalBrl: number;
+  monthlySavingsBrl: number;
+  hasUnique: boolean;
+  hasMonthly: boolean;
+} {
+  const pct = clampDiscountPercent(discountPercent);
+  const scope: PricingDiscountScope = discountScope === 'SETUP_ONLY' ? 'SETUP_ONLY' : 'ALL';
+
+  let baseUniqueTotalBrl = 0;
+  let finalUniqueTotalBrl = 0;
+  let baseMonthlyTotalBrl = 0;
+  let finalMonthlyTotalBrl = 0;
+  let hasUnique = false;
+  let hasMonthly = false;
+
+  for (const item of items) {
+    const base = Math.max(0, Math.round(item.suggestedBrl));
+    if (item.billing === 'mensal') {
+      hasMonthly = true;
+      baseMonthlyTotalBrl += base;
+      finalMonthlyTotalBrl += scope === 'ALL' ? applyDiscountBrl(base, pct) : base;
+    } else {
+      hasUnique = true;
+      baseUniqueTotalBrl += base;
+      finalUniqueTotalBrl += applyDiscountBrl(base, pct);
+    }
+  }
+
+  return {
+    pct,
+    baseUniqueTotalBrl,
+    finalUniqueTotalBrl,
+    uniqueSavingsBrl: Math.max(0, baseUniqueTotalBrl - finalUniqueTotalBrl),
+    baseMonthlyTotalBrl,
+    finalMonthlyTotalBrl,
+    monthlySavingsBrl: Math.max(0, baseMonthlyTotalBrl - finalMonthlyTotalBrl),
+    hasUnique,
+    hasMonthly,
+  };
 }
 
 export interface Lead {

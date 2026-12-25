@@ -1,4 +1,13 @@
-import type { Lead, PricingPositioning, PricingRecommendation } from '@leadhunter/shared';
+import {
+  applyDiscountBrl,
+  clampDiscountPercent,
+  computeDiscountedModelPrices,
+  computeItemizedTotals,
+  type Lead,
+  type PricingDiscountScope,
+  type PricingPositioning,
+  type PricingRecommendation,
+} from '@leadhunter/shared';
 
 function esc(value: string | null | undefined): string {
   return String(value ?? '')
@@ -15,6 +24,10 @@ export function formatBrl(value: number): string {
     currency: 'BRL',
     maximumFractionDigits: 0,
   }).format(Math.max(0, Math.round(value)));
+}
+
+function formatPct(pct: number): string {
+  return pct % 1 === 0 ? `${pct}%` : `${pct.toFixed(1).replace('.', ',')}%`;
 }
 
 const POSITIONING_LABELS: Record<PricingPositioning, string> = {
@@ -37,20 +50,50 @@ export function renderCommercialProposalHtml(
     year: 'numeric',
   });
 
+  const discountPct = clampDiscountPercent(rec.discountPercent ?? 0);
+  const discountScope: PricingDiscountScope = rec.discountScope === 'SETUP_ONLY' ? 'SETUP_ONLY' : 'ALL';
+  const discountReason = (rec.discountReason ?? '').trim();
+
   // Show the primary commercial options cleanly for the client
   const clientModels = rec.models.slice(0, 4);
 
   const cardsHtml = clientModels
     .map((m) => {
-      const priceMain =
-        m.setupPriceBrl > 0 && m.monthlyPriceBrl > 0
-          ? `<div class="price-main">${formatBrl(m.setupPriceBrl)} <span class="price-sub">implantação</span></div>
-             <div class="price-monthly">+ ${formatBrl(m.monthlyPriceBrl)}/mês</div>`
-          : m.monthlyPriceBrl > 0
-            ? `<div class="price-main">${formatBrl(m.monthlyPriceBrl)}<span class="price-sub">/mês</span></div>
-               <div class="price-monthly">Sem investimento inicial alto</div>`
-            : `<div class="price-main">${formatBrl(m.setupPriceBrl)} <span class="price-sub">valor único</span></div>
+      const p = computeDiscountedModelPrices(m, discountPct, discountScope);
+
+      let priceMain: string;
+      if (p.baseSetupBrl > 0 && p.baseMonthlyBrl > 0) {
+        const oldSetup = p.setupDiscountApplied
+          ? `<div class="price-old-row"><span class="price-old">De ${formatBrl(p.baseSetupBrl)}</span><span class="discount-pill">-${formatPct(p.pct)}</span></div>`
+          : '';
+        const monthlyLine = p.monthlyDiscountApplied
+          ? `<div class="price-monthly">+ <span class="price-old-inline">${formatBrl(p.baseMonthlyBrl)}</span> ${formatBrl(p.finalMonthlyBrl)}/mês</div>`
+          : `<div class="price-monthly">+ ${formatBrl(p.finalMonthlyBrl)}/mês</div>`;
+        priceMain = `${oldSetup}<div class="price-main">${formatBrl(p.finalSetupBrl)} <span class="price-sub">implantação</span></div>${monthlyLine}`;
+      } else if (p.baseMonthlyBrl > 0) {
+        const oldMonthly = p.monthlyDiscountApplied
+          ? `<div class="price-old-row"><span class="price-old">De ${formatBrl(p.baseMonthlyBrl)}/mês</span><span class="discount-pill">-${formatPct(p.pct)}</span></div>`
+          : '';
+        priceMain = `${oldMonthly}<div class="price-main">${formatBrl(p.finalMonthlyBrl)}<span class="price-sub">/mês</span></div>
+               <div class="price-monthly">Sem investimento inicial alto</div>`;
+      } else {
+        const oldSetup = p.setupDiscountApplied
+          ? `<div class="price-old-row"><span class="price-old">De ${formatBrl(p.baseSetupBrl)}</span><span class="discount-pill">-${formatPct(p.pct)}</span></div>`
+          : '';
+        priceMain = `${oldSetup}<div class="price-main">${formatBrl(p.finalSetupBrl)} <span class="price-sub">valor único</span></div>
                <div class="price-monthly">Projeto fechado (sem mensalidade obrigatória)</div>`;
+      }
+
+      const savingsLine =
+        p.termMonths !== null && p.finalTermTotalBrl !== null && p.baseTermTotalBrl !== null
+          ? p.termSavingsBrl && p.termSavingsBrl > 0
+            ? `<div class="price-total">Total (${p.termMonths} meses): <span class="price-old-inline">${formatBrl(p.baseTermTotalBrl)}</span> <strong>${formatBrl(p.finalTermTotalBrl)}</strong> (economia de ${formatBrl(p.termSavingsBrl)})</div>`
+            : `<div class="price-total">Total estimado (${p.termMonths} meses): <strong>${formatBrl(p.finalTermTotalBrl)}</strong></div>`
+          : p.setupSavingsBrl > 0
+            ? `<div class="price-total">Economia de <strong>${formatBrl(p.setupSavingsBrl)}</strong> neste pacote</div>`
+            : p.monthlySavingsBrl > 0
+              ? `<div class="price-total">Economia de <strong>${formatBrl(p.monthlySavingsBrl)}/mês</strong></div>`
+              : '';
 
       const deliverables = m.deliverables
         .slice(0, 6)
@@ -64,7 +107,7 @@ export function renderCommercialProposalHtml(
             ${m.recommended ? '<span class="rec-tag">Mais recomendado</span>' : ''}
           </div>
           <h3>${esc(m.name)}</h3>
-          <div class="price-box">${priceMain}</div>
+          <div class="price-box">${priceMain}${savingsLine}</div>
           <ul class="deliverables">${deliverables}</ul>
           <div class="terms">
             <div><strong>Condições:</strong> ${esc(m.paymentTerms)}</div>
@@ -73,6 +116,19 @@ export function renderCommercialProposalHtml(
         </div>`;
     })
     .join('');
+
+  const discountBannerHtml =
+    discountPct > 0
+      ? `<div class="discount-banner">
+          <span class="discount-banner-pill">-${formatPct(discountPct)} OFF</span>
+          <div class="discount-banner-text">
+            <strong>Condição especial aplicada (${formatPct(discountPct)} de desconto${
+              discountScope === 'SETUP_ONLY' ? ' na implantação / valor único' : ''
+            })</strong>
+            ${discountReason ? `<span>${esc(discountReason)}</span>` : '<span>Valores finais já atualizados com o desconto abaixo.</span>'}
+          </div>
+        </div>`
+      : '';
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -94,7 +150,7 @@ export function renderCommercialProposalHtml(
       color: #ffffff;
       border-radius: 16px;
       padding: 20px 24px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
     .header-top {
       display: flex;
@@ -113,11 +169,38 @@ export function renderCommercialProposalHtml(
       border-left: 4px solid #10b981;
       border-radius: 10px;
       padding: 12px 14px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       color: #064e3b;
       font-size: 11.5px;
     }
     .roi-box strong { display: block; margin-bottom: 2px; font-size: 12px; }
+    .discount-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #ecfdf5;
+      border: 1.5px solid #34d399;
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+    }
+    .discount-banner-pill {
+      background: #059669;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .discount-banner-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      color: #064e3b;
+      font-size: 11px;
+    }
+    .discount-banner-text strong { font-size: 11.5px; }
     .grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -165,9 +248,36 @@ export function renderCommercialProposalHtml(
       padding: 10px 12px;
       margin-bottom: 10px;
     }
+    .price-old-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+    .price-old {
+      font-size: 11px;
+      color: #94a3b8;
+      text-decoration: line-through;
+      font-weight: 600;
+    }
+    .price-old-inline {
+      color: #94a3b8;
+      text-decoration: line-through;
+      font-weight: 500;
+      margin-right: 3px;
+    }
+    .discount-pill {
+      font-size: 9px;
+      font-weight: 800;
+      color: #065f46;
+      background: #d1fae5;
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
     .price-main { font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: -0.02em; }
     .price-sub { font-size: 11px; font-weight: 600; color: #64748b; }
     .price-monthly { font-size: 11px; font-weight: 700; color: #059669; margin-top: 2px; }
+    .price-total { font-size: 10px; color: #047857; margin-top: 4px; padding-top: 4px; border-top: 1px dashed #cbd5e1; }
     .deliverables { list-style: none; display: grid; gap: 5px; margin-bottom: 10px; flex: 1; }
     .deliverables li { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; color: #334155; }
     .ck { color: #10b981; font-weight: 800; flex-shrink: 0; }
@@ -214,6 +324,8 @@ export function renderCommercialProposalHtml(
     ${esc(rec.roiArgument)}
   </div>
 
+  ${discountBannerHtml}
+
   <div class="grid">${cardsHtml}</div>
 
   <div class="notes">
@@ -234,6 +346,10 @@ export function renderInternalPricingMarkdown(
   positioning: PricingPositioning,
   rec: PricingRecommendation,
 ): string {
+  const discountPct = clampDiscountPercent(rec.discountPercent ?? 0);
+  const discountScope: PricingDiscountScope = rec.discountScope === 'SETUP_ONLY' ? 'SETUP_ONLY' : 'ALL';
+  const discountReason = (rec.discountReason ?? '').trim();
+
   const lines: string[] = [
     `# Guia Interno de Precificação — ${lead.name}`,
     '',
@@ -241,6 +357,17 @@ export function renderInternalPricingMarkdown(
     `- **Posicionamento escolhido:** ${POSITIONING_LABELS[positioning]}`,
     `- **Categoria:** ${lead.category ?? '—'}`,
     `- **Ticket médio estimado do cliente final:** ${rec.estimatedClientTicket}`,
+  ];
+
+  if (discountPct > 0) {
+    lines.push(
+      `- **Desconto ativo:** ${formatPct(discountPct)} (${
+        discountScope === 'SETUP_ONLY' ? 'somente implantação / valor único' : 'todos os valores'
+      })${discountReason ? ` — ${discountReason}` : ''}`,
+    );
+  }
+
+  lines.push(
     '',
     '## Contexto de Mercado na Região',
     '',
@@ -252,18 +379,40 @@ export function renderInternalPricingMarkdown(
     '',
     '## Opções de Oferta (Comparativo)',
     '',
-  ];
+  );
 
   for (const m of rec.models) {
-    const priceLabel =
-      m.setupPriceBrl > 0 && m.monthlyPriceBrl > 0
-        ? `${formatBrl(m.setupPriceBrl)} implantação + ${formatBrl(m.monthlyPriceBrl)}/mês`
-        : m.monthlyPriceBrl > 0
-          ? `${formatBrl(m.monthlyPriceBrl)}/mês (sem entrada alta)`
-          : `${formatBrl(m.setupPriceBrl)} (preço cheio / único)`;
+    const p = computeDiscountedModelPrices(m, discountPct, discountScope);
+    const baseLabel =
+      p.baseSetupBrl > 0 && p.baseMonthlyBrl > 0
+        ? `${formatBrl(p.baseSetupBrl)} implantação + ${formatBrl(p.baseMonthlyBrl)}/mês`
+        : p.baseMonthlyBrl > 0
+          ? `${formatBrl(p.baseMonthlyBrl)}/mês (sem entrada alta)`
+          : `${formatBrl(p.baseSetupBrl)} (preço cheio / único)`;
+
+    const finalLabel =
+      p.baseSetupBrl > 0 && p.baseMonthlyBrl > 0
+        ? `${formatBrl(p.finalSetupBrl)} implantação + ${formatBrl(p.finalMonthlyBrl)}/mês`
+        : p.baseMonthlyBrl > 0
+          ? `${formatBrl(p.finalMonthlyBrl)}/mês`
+          : `${formatBrl(p.finalSetupBrl)} (único)`;
 
     lines.push(`### ${m.name} (${m.badge})${m.recommended ? ' ⭐ RECOMENDADO' : ''}`);
-    lines.push(`- **Valor sugerido:** ${priceLabel}`);
+    if (p.hasAnyDiscount) {
+      lines.push(`- **Valor base:** ~~${baseLabel}~~`);
+      lines.push(`- **Valor com ${formatPct(p.pct)} de desconto:** **${finalLabel}**`);
+    } else {
+      lines.push(`- **Valor sugerido:** ${baseLabel}`);
+    }
+    if (p.termMonths !== null && p.finalTermTotalBrl !== null) {
+      if (p.termSavingsBrl && p.termSavingsBrl > 0 && p.baseTermTotalBrl !== null) {
+        lines.push(
+          `- **Total (${p.termMonths} meses):** ~~${formatBrl(p.baseTermTotalBrl)}~~ → **${formatBrl(p.finalTermTotalBrl)}** (economia de ${formatBrl(p.termSavingsBrl)})`,
+        );
+      } else {
+        lines.push(`- **Total (${p.termMonths} meses):** ${formatBrl(p.finalTermTotalBrl)}`);
+      }
+    }
     lines.push(`- **Faixa regional:** ${m.suggestedRangeText}`);
     lines.push(`- **Condições:** ${m.paymentTerms}`);
     if (m.minimumTermMonths) lines.push(`- **Fidelidade sugerida:** ${m.minimumTermMonths} meses`);
@@ -274,13 +423,34 @@ export function renderInternalPricingMarkdown(
   }
 
   if (rec.itemizedBreakdown.length > 0) {
+    const totals = computeItemizedTotals(rec.itemizedBreakdown, discountPct, discountScope);
     lines.push('## Composição por Item (Referência Regional)', '');
     lines.push('| Serviço | Cobrança | Mín. Regional | Máx. Regional | Sugerido | Observação |');
     lines.push('| --- | --- | ---: | ---: | ---: | --- |');
     for (const item of rec.itemizedBreakdown) {
+      const applies = discountPct > 0 && (discountScope === 'ALL' || item.billing === 'unico');
+      const finalVal = applies ? applyDiscountBrl(item.suggestedBrl, discountPct) : item.suggestedBrl;
+      const cell =
+        applies && finalVal < item.suggestedBrl
+          ? `~~${formatBrl(item.suggestedBrl)}~~ **${formatBrl(finalVal)}**`
+          : `**${formatBrl(item.suggestedBrl)}**`;
       lines.push(
-        `| ${item.item} | ${item.billing} | ${formatBrl(item.regionalMinBrl)} | ${formatBrl(item.regionalMaxBrl)} | **${formatBrl(item.suggestedBrl)}** | ${item.rationale} |`,
+        `| ${item.item} | ${item.billing} | ${formatBrl(item.regionalMinBrl)} | ${formatBrl(item.regionalMaxBrl)} | ${cell} | ${item.rationale} |`,
       );
+    }
+    if (totals.hasUnique) {
+      const cell =
+        totals.uniqueSavingsBrl > 0
+          ? `~~${formatBrl(totals.baseUniqueTotalBrl)}~~ **${formatBrl(totals.finalUniqueTotalBrl)}**`
+          : `**${formatBrl(totals.baseUniqueTotalBrl)}**`;
+      lines.push(`| **Total (itens únicos)** | unico | — | — | ${cell} | Soma dos itens de pagamento único |`);
+    }
+    if (totals.hasMonthly) {
+      const cell =
+        totals.monthlySavingsBrl > 0
+          ? `~~${formatBrl(totals.baseMonthlyTotalBrl)}~~ **${formatBrl(totals.finalMonthlyTotalBrl)}/mês**`
+          : `**${formatBrl(totals.baseMonthlyTotalBrl)}/mês**`;
+      lines.push(`| **Total (itens mensais)** | mensal | — | — | ${cell} | Soma dos itens recorrentes |`);
     }
     lines.push('');
   }

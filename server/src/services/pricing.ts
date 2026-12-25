@@ -4,14 +4,17 @@ import { chromium, type Browser } from 'playwright';
 import {
   OPPORTUNITY_LABELS,
   WEBSITE_KIND_LABELS,
+  clampDiscountPercent,
   type AppSettings,
   type DossierFileInfo,
   type GeneratePricingInput,
   type Lead,
+  type PricingDiscountScope,
   type PricingModelKind,
   type PricingModelOption,
   type PricingPositioning,
   type PricingRecommendation,
+  type UpdatePricingInput,
 } from '@leadhunter/shared';
 import type { LeadRepository } from '../db/repository.js';
 import { slugifyLeadFolder } from './dossier.js';
@@ -401,24 +404,12 @@ export class PricingService {
     return dir;
   }
 
-  async generateForLead(leadId: number, input: GeneratePricingInput = {}): Promise<Lead> {
-    const lead = this.repo.getLeadById(leadId);
-    if (!lead) {
-      throw new Error('Lead não encontrado.');
-    }
-
-    const positioning: PricingPositioning = input.positioning ?? 'MARKET';
-    const settings = this.repo.getSettings();
-
-    const { recommendation, modelUsed } = await generatePricingWithLlm(
-      lead,
-      positioning,
-      input.customScope,
-      settings,
-      this.fetchFn,
-    );
-
-    const folderName = lead.dossier?.folderName || slugifyLeadFolder(lead.id, lead.name);
+  private async persistPricingFiles(
+    lead: Lead,
+    folderName: string,
+    positioning: PricingPositioning,
+    recommendation: PricingRecommendation,
+  ): Promise<DossierFileInfo[]> {
     const folderPath = this.getLeadFolderPath(folderName);
 
     const proposalHtml = renderCommercialProposalHtml(lead, recommendation);
@@ -460,12 +451,86 @@ export class PricingService {
       internalMd,
     );
 
+    return files;
+  }
+
+  async generateForLead(leadId: number, input: GeneratePricingInput = {}): Promise<Lead> {
+    const lead = this.repo.getLeadById(leadId);
+    if (!lead) {
+      throw new Error('Lead não encontrado.');
+    }
+
+    const positioning: PricingPositioning = input.positioning ?? 'MARKET';
+    const settings = this.repo.getSettings();
+
+    const { recommendation, modelUsed } = await generatePricingWithLlm(
+      lead,
+      positioning,
+      input.customScope,
+      settings,
+      this.fetchFn,
+    );
+
+    const folderName = lead.dossier?.folderName || slugifyLeadFolder(lead.id, lead.name);
+    const files = await this.persistPricingFiles(lead, folderName, positioning, recommendation);
+
     this.repo.savePricing(leadId, {
       positioning,
       folderName,
       recommendation,
       files,
       modelUsed,
+    });
+
+    return this.repo.getLeadById(leadId)!;
+  }
+
+  async updateForLead(leadId: number, input: UpdatePricingInput): Promise<Lead> {
+    const lead = this.repo.getLeadById(leadId);
+    if (!lead) {
+      throw new Error('Lead não encontrado.');
+    }
+    if (!lead.pricing) {
+      throw new Error('Orçamento ainda não gerado para este lead.');
+    }
+
+    const current = lead.pricing.recommendation;
+    const discountPercent =
+      input.discountPercent !== undefined
+        ? clampDiscountPercent(input.discountPercent)
+        : clampDiscountPercent(current.discountPercent ?? 0);
+
+    const rawScope = input.discountScope ?? current.discountScope ?? 'ALL';
+    const discountScope: PricingDiscountScope = rawScope === 'SETUP_ONLY' ? 'SETUP_ONLY' : 'ALL';
+    const discountReason =
+      input.discountReason !== undefined
+        ? input.discountReason.trim()
+        : (current.discountReason ?? '').trim();
+
+    const updatedRec: PricingRecommendation = {
+      ...current,
+      discountPercent,
+      discountScope,
+      discountReason: discountReason || undefined,
+      proposalWhatsappMessage:
+        input.proposalWhatsappMessage !== undefined
+          ? input.proposalWhatsappMessage.trim() || current.proposalWhatsappMessage
+          : current.proposalWhatsappMessage,
+    };
+
+    const files = await this.persistPricingFiles(
+      lead,
+      lead.pricing.folderName,
+      lead.pricing.positioning,
+      updatedRec,
+    );
+
+    this.repo.savePricing(leadId, {
+      positioning: lead.pricing.positioning,
+      folderName: lead.pricing.folderName,
+      recommendation: updatedRec,
+      files,
+      modelUsed: lead.pricing.modelUsed,
     });
 
     return this.repo.getLeadById(leadId)!;

@@ -65,6 +65,13 @@ const generatePricingSchema = z.object({
   customScope: z.string().max(2000).optional(),
 });
 
+const updatePricingSchema = z.object({
+  discountPercent: z.coerce.number().min(0).max(90).optional(),
+  discountScope: z.enum(['ALL', 'SETUP_ONLY']).optional(),
+  discountReason: z.string().max(240).optional(),
+  proposalWhatsappMessage: z.string().max(4000).optional(),
+});
+
 function parseFilters(query: Record<string, unknown>): LeadFilters {
   const str = (key: string) =>
     typeof query[key] === 'string' && query[key].trim() !== '' ? query[key].trim() : undefined;
@@ -317,6 +324,24 @@ export function registerLeadRoutes(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const status = msg.includes('não encontrado') ? 404 : 502;
+      return reply.code(status).send({ error: msg });
+    }
+  });
+
+  app.patch('/api/leads/:id/pricing', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+    const parsed = updatePricingSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Parâmetros inválidos para atualizar o orçamento.' });
+    }
+    try {
+      const lead = await pricing.updateForLead(id, parsed.data);
+      return lead;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status =
+        msg.includes('não encontrado') || msg.includes('ainda não gerado') ? 404 : 500;
       return reply.code(status).send({ error: msg });
     }
   });

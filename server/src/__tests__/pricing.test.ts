@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { computeDiscountedModelPrices, computeItemizedTotals } from '@leadhunter/shared';
 import type { AppContext } from '../app.js';
 import { createApp } from '../app.js';
 import type { ServerConfig } from '../config.js';
@@ -281,12 +282,91 @@ describe('Regional Pricing & Commercial Proposal flow', () => {
     expect(zipRes.rawPayload.includes(Buffer.from('proposta-valores.pdf'))).toBe(true);
     expect(zipRes.rawPayload.includes(Buffer.from('orcamento-interno.md'))).toBe(true);
 
-    // 6. Deleting pricing removes only pricing files, keeping dossier intact
+    // 6. Apply percentage discount via PATCH, verify non-destructive base prices + updated proposal HTML/MD
+    const patch20 = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/leads/${lead.id}/pricing`,
+      payload: {
+        discountPercent: 20,
+        discountScope: 'ALL',
+        discountReason: 'Fechamento no Pix esta semana',
+      },
+    });
+    expect(patch20.statusCode).toBe(200);
+    const afterDiscount20 = patch20.json();
+    expect(afterDiscount20.pricing.recommendation.discountPercent).toBe(20);
+    expect(afterDiscount20.pricing.recommendation.discountScope).toBe('ALL');
+    // Original base prices remain untouched so changing % never compounds
+    expect(afterDiscount20.pricing.recommendation.models[0].setupPriceBrl).toBe(1500);
+    expect(afterDiscount20.pricing.recommendation.models[2].setupPriceBrl).toBe(850);
+    expect(afterDiscount20.pricing.recommendation.models[2].monthlyPriceBrl).toBe(149);
+
+    const html20 = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/leads/${lead.id}/dossier/files/proposta-valores.html`,
+    });
+    expect(html20.statusCode).toBe(200);
+    expect(html20.body).toContain('-20% OFF');
+    expect(html20.body).toContain('Fechamento no Pix esta semana');
+    expect(html20.body).toContain('1.200'); // 1500 * 0.8 = 1200
+    expect(html20.body).toContain('680'); // 850 * 0.8 = 680
+    expect(html20.body).toContain('119'); // round(149 * 0.8) = 119
+
+    const md20 = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/leads/${lead.id}/dossier/files/orcamento-interno.md`,
+    });
+    expect(md20.statusCode).toBe(200);
+    expect(md20.body).toContain('Desconto ativo:** 20%');
+    expect(md20.body).toContain('Total (itens únicos)');
+
+    // 7. Change discount to 10% SETUP_ONLY — must calculate from original base prices, keeping monthly intact
+    const patch10Setup = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/leads/${lead.id}/pricing`,
+      payload: {
+        discountPercent: 10,
+        discountScope: 'SETUP_ONLY',
+        discountReason: '',
+      },
+    });
+    expect(patch10Setup.statusCode).toBe(200);
+    const html10 = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/leads/${lead.id}/dossier/files/proposta-valores.html`,
+    });
+    expect(html10.body).toContain('-10% OFF');
+    expect(html10.body).toContain('1.350'); // 1500 * 0.9 = 1350
+    expect(html10.body).toContain('765'); // 850 * 0.9 = 765
+    expect(html10.body).toContain('149/mês'); // monthly unchanged on SETUP_ONLY
+
+    // 8. Reset discount to 0% — discount banner disappears
+    const patch0 = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/leads/${lead.id}/pricing`,
+      payload: { discountPercent: 0 },
+    });
+    expect(patch0.statusCode).toBe(200);
+    const html0 = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/leads/${lead.id}/dossier/files/proposta-valores.html`,
+    });
+    expect(html0.body).not.toContain('Condição especial aplicada');
+
+    // 9. Deleting pricing removes only pricing files, keeping dossier intact
     const delPricing = await ctx.app.inject({
       method: 'DELETE',
       url: `/api/leads/${lead.id}/pricing`,
     });
     expect(delPricing.statusCode).toBe(200);
+
+    // PATCH after deletion returns 404
+    const patchMissing = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/leads/${lead.id}/pricing`,
+      payload: { discountPercent: 10 },
+    });
+    expect(patchMissing.statusCode).toBe(404);
 
     const propGone = await ctx.app.inject({
       method: 'GET',
@@ -299,5 +379,44 @@ describe('Regional Pricing & Commercial Proposal flow', () => {
       url: `/api/leads/${lead.id}/dossier/files/diagnostico.pdf`,
     });
     expect(diagStillThere.statusCode).toBe(200);
+  });
+
+  it('computes discounted model prices and itemized totals accurately', () => {
+    const hybrid = computeDiscountedModelPrices(
+      { setupPriceBrl: 1000, monthlyPriceBrl: 200, minimumTermMonths: 6 },
+      15,
+      'ALL',
+    );
+    expect(hybrid.finalSetupBrl).toBe(850);
+    expect(hybrid.finalMonthlyBrl).toBe(170);
+    expect(hybrid.baseTermTotalBrl).toBe(2200);
+    expect(hybrid.finalTermTotalBrl).toBe(1870);
+    expect(hybrid.termSavingsBrl).toBe(330);
+
+    const hybridSetupOnly = computeDiscountedModelPrices(
+      { setupPriceBrl: 1000, monthlyPriceBrl: 200, minimumTermMonths: 6 },
+      15,
+      'SETUP_ONLY',
+    );
+    expect(hybridSetupOnly.finalSetupBrl).toBe(850);
+    expect(hybridSetupOnly.finalMonthlyBrl).toBe(200);
+    expect(hybridSetupOnly.finalTermTotalBrl).toBe(2050);
+    expect(hybridSetupOnly.termSavingsBrl).toBe(150);
+
+    const totals = computeItemizedTotals(
+      [
+        { item: 'Site', billing: 'unico', regionalMinBrl: 800, regionalMaxBrl: 1500, suggestedBrl: 1200, rationale: '' },
+        { item: 'SEO', billing: 'unico', regionalMinBrl: 200, regionalMaxBrl: 500, suggestedBrl: 300, rationale: '' },
+        { item: 'Suporte', billing: 'mensal', regionalMinBrl: 100, regionalMaxBrl: 200, suggestedBrl: 150, rationale: '' },
+      ],
+      10,
+      'ALL',
+    );
+    expect(totals.baseUniqueTotalBrl).toBe(1500);
+    expect(totals.finalUniqueTotalBrl).toBe(1350);
+    expect(totals.uniqueSavingsBrl).toBe(150);
+    expect(totals.baseMonthlyTotalBrl).toBe(150);
+    expect(totals.finalMonthlyTotalBrl).toBe(135);
+    expect(totals.monthlySavingsBrl).toBe(15);
   });
 });
