@@ -18,6 +18,11 @@ import {
   type DossierRenderAdapter,
 } from './services/dossier.js';
 import { JobQueue } from './services/jobQueue.js';
+import {
+  PlaywrightProposalPdfRenderer,
+  PricingService,
+  type ProposalPdfRenderer,
+} from './services/pricing.js';
 import { GoogleMapsPlaywrightScraper, type ScraperProvider } from './services/scraper.js';
 
 export interface AppContext {
@@ -26,6 +31,7 @@ export interface AppContext {
   repo: LeadRepository;
   queue: JobQueue;
   dossiers: DossierService;
+  pricing: PricingService;
 }
 
 export interface CreateAppOptions {
@@ -33,6 +39,8 @@ export interface CreateAppOptions {
   scraper?: ScraperProvider;
   dossierRenderer?: DossierRenderAdapter;
   dossierFetch?: typeof fetch;
+  pricingPdfRenderer?: ProposalPdfRenderer;
+  pricingFetch?: typeof fetch;
   logger?: boolean;
 }
 
@@ -49,6 +57,12 @@ export async function createApp(options: CreateAppOptions): Promise<AppContext> 
     config.dataDir,
     options.dossierRenderer ?? new PlaywrightDossierRenderer(config.playwrightHeadless),
     options.dossierFetch,
+  );
+  const pricing = new PricingService(
+    repo,
+    config.dataDir,
+    options.pricingPdfRenderer ?? new PlaywrightProposalPdfRenderer(config.playwrightHeadless),
+    options.pricingFetch,
   );
 
   const app = Fastify({
@@ -70,7 +84,7 @@ export async function createApp(options: CreateAppOptions): Promise<AppContext> 
   registerAuth(app, config.appPassword);
   registerDashboardRoutes(app, repo);
   registerJobRoutes(app, repo, queue);
-  registerLeadRoutes(app, repo, queue, dossiers);
+  registerLeadRoutes(app, repo, queue, dossiers, pricing);
   registerSettingsRoutes(app, repo, queue);
 
   // Serve built React SPA when present (production / Coolify container)
@@ -93,5 +107,5 @@ export async function createApp(options: CreateAppOptions): Promise<AppContext> 
     });
   }
 
-  return { app, db, repo, queue, dossiers };
+  return { app, db, repo, queue, dossiers, pricing };
 }

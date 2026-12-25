@@ -600,12 +600,23 @@ export class DossierService {
       this.fetchFn,
     );
 
-    const folderName = slugifyLeadFolder(lead.id, lead.name);
+    const folderName = lead.pricing?.folderName || slugifyLeadFolder(lead.id, lead.name);
     const folderPath = this.getLeadFolderPath(folderName);
 
-    // Clean old generated files before writing fresh kit
-    fs.rmSync(folderPath, { recursive: true, force: true });
+    // Clean only previous dossier artifacts (preserve pricing files if present)
     fs.mkdirSync(folderPath, { recursive: true });
+    for (const oldName of [
+      'diagnostico.pdf',
+      'diagnostico.html',
+      'preview-site.html',
+      'preview-desktop.png',
+      'preview-mobile.png',
+      'fluxo-automacao.html',
+      'kit.md',
+    ]) {
+      const target = path.join(folderPath, oldName);
+      if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+    }
 
     const sitePreviewHtml = flags.includeSitePreview ? renderSitePreviewHtml(lead, plan) : null;
     const automationHtml = flags.includeAutomationFlow && plan.automationFlow
@@ -712,18 +723,20 @@ export class DossierService {
   resolveDossierFile(
     leadId: number,
     requestedFilename: string,
-  ): { fullPath: string; fileInfo: DossierFileInfo; dossier: LeadDossier } | null {
+  ): { fullPath: string; fileInfo: DossierFileInfo; folderName: string } | null {
     const lead = this.repo.getLeadById(leadId);
-    if (!lead?.dossier) return null;
+    const folderName = lead?.dossier?.folderName || lead?.pricing?.folderName;
+    if (!lead || !folderName) return null;
 
+    const allFiles = [...(lead.dossier?.files ?? []), ...(lead.pricing?.files ?? [])];
     const safeFile = path.basename(requestedFilename);
-    const fileInfo = lead.dossier.files.find((f) => f.name === safeFile);
+    const fileInfo = allFiles.find((f) => f.name === safeFile);
     if (!fileInfo) return null;
 
-    const fullPath = path.join(this.getLeadFolderPath(lead.dossier.folderName), safeFile);
+    const fullPath = path.join(this.getLeadFolderPath(folderName), safeFile);
     if (!fs.existsSync(fullPath)) return null;
 
-    return { fullPath, fileInfo, dossier: lead.dossier };
+    return { fullPath, fileInfo, folderName };
   }
 
   readAllDossierFilesForZip(leadId: number): {
@@ -731,29 +744,50 @@ export class DossierService {
     entries: Array<{ name: string; data: Buffer }>;
   } | null {
     const lead = this.repo.getLeadById(leadId);
-    if (!lead?.dossier) return null;
+    const folderName = lead?.dossier?.folderName || lead?.pricing?.folderName;
+    if (!lead || !folderName) return null;
 
-    const folderPath = this.getLeadFolderPath(lead.dossier.folderName);
+    const folderPath = this.getLeadFolderPath(folderName);
+    const allFiles = [...(lead.dossier?.files ?? []), ...(lead.pricing?.files ?? [])];
+    const seen = new Set<string>();
     const entries: Array<{ name: string; data: Buffer }> = [];
-    for (const f of lead.dossier.files) {
-      const fullPath = path.join(folderPath, path.basename(f.name));
+    for (const f of allFiles) {
+      const safeName = path.basename(f.name);
+      if (seen.has(safeName)) continue;
+      seen.add(safeName);
+      const fullPath = path.join(folderPath, safeName);
       if (fs.existsSync(fullPath)) {
         entries.push({
-          name: `${lead.dossier.folderName}/${f.name}`,
+          name: `${folderName}/${safeName}`,
           data: fs.readFileSync(fullPath),
         });
       }
     }
     if (entries.length === 0) return null;
-    return { folderName: lead.dossier.folderName, entries };
+    return { folderName, entries };
   }
 
   deleteForLead(leadId: number): boolean {
     const lead = this.repo.getLeadById(leadId);
     if (lead?.dossier) {
       const folderPath = this.getLeadFolderPath(lead.dossier.folderName);
-      fs.rmSync(folderPath, { recursive: true, force: true });
+      for (const f of lead.dossier.files) {
+        const full = path.join(folderPath, path.basename(f.name));
+        if (fs.existsSync(full)) fs.rmSync(full, { force: true });
+      }
+      if (!lead.pricing && fs.existsSync(folderPath)) {
+        fs.rmSync(folderPath, { recursive: true, force: true });
+      }
     }
     return this.repo.deleteDossier(leadId);
+  }
+
+  removeEntireLeadFolder(leadId: number): void {
+    const lead = this.repo.getLeadById(leadId);
+    const folderName = lead?.dossier?.folderName || lead?.pricing?.folderName;
+    if (folderName) {
+      const folderPath = this.getLeadFolderPath(folderName);
+      fs.rmSync(folderPath, { recursive: true, force: true });
+    }
   }
 }

@@ -203,6 +203,67 @@ export interface GenerateDossierInput {
   includeReviewReplies?: boolean;
 }
 
+export type PricingPositioning = 'ENTRY' | 'MARKET' | 'PREMIUM';
+
+export type PricingModelKind = 'ONE_TIME' | 'SUBSCRIPTION' | 'HYBRID' | 'ENTRY_DOOR';
+
+export interface PricingModelOption {
+  kind: PricingModelKind;
+  name: string;
+  badge: string;
+  recommended: boolean;
+  setupPriceBrl: number;
+  monthlyPriceBrl: number;
+  suggestedRangeText: string;
+  paymentTerms: string;
+  minimumTermMonths: number | null;
+  deliverables: string[];
+  prosForSeller: string;
+  bestWhen: string;
+}
+
+export interface PricingLineItem {
+  item: string;
+  billing: 'unico' | 'mensal';
+  regionalMinBrl: number;
+  regionalMaxBrl: number;
+  suggestedBrl: number;
+  rationale: string;
+}
+
+export interface PricingObjection {
+  objection: string;
+  response: string;
+}
+
+export interface PricingRecommendation {
+  regionLabel: string;
+  marketContext: string;
+  estimatedClientTicket: string;
+  roiArgument: string;
+  models: PricingModelOption[];
+  itemizedBreakdown: PricingLineItem[];
+  objectionHandlers: PricingObjection[];
+  proposalWhatsappMessage: string;
+  negotiationTips: string[];
+}
+
+export interface LeadPricing {
+  id: number;
+  leadId: number;
+  positioning: PricingPositioning;
+  folderName: string;
+  recommendation: PricingRecommendation;
+  files: DossierFileInfo[];
+  modelUsed: string;
+  createdAt: string;
+}
+
+export interface GeneratePricingInput {
+  positioning?: PricingPositioning;
+  customScope?: string;
+}
+
 export interface Lead {
   id: number;
   externalKey: string;
@@ -232,6 +293,7 @@ export interface Lead {
   audit: LeadAudit | null;
   insight: LeadInsight | null;
   dossier: LeadDossier | null;
+  pricing: LeadPricing | null;
 }
 
 export interface JobLogEntry {

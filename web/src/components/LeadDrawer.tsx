@@ -33,6 +33,7 @@ import {
 } from '@leadhunter/shared';
 import { api } from '../lib/api';
 import { OpportunityBadge, ScoreBadge, WebsiteKindBadge } from './Badges';
+import { PricingTab } from './PricingTab';
 
 interface LeadDrawerProps {
   leadId: number | null;
@@ -41,7 +42,7 @@ interface LeadDrawerProps {
   onNotify: (msg: string, tone?: 'ok' | 'error') => void;
 }
 
-type DrawerTab = 'summary' | 'dossier' | 'audit_crm';
+type DrawerTab = 'summary' | 'dossier' | 'pricing' | 'audit_crm';
 
 function buildWhatsappUrl(base: string | null, text?: string): string | null {
   if (!base) return null;
@@ -304,6 +305,10 @@ export function LeadDrawer({ leadId, onClose, onChanged, onNotify }: LeadDrawerP
   const hasAutoHtml = Boolean(lead?.dossier?.files.some((f) => f.name === 'fluxo-automacao.html'));
   const hasDesktopPng = Boolean(lead?.dossier?.files.some((f) => f.name === 'preview-desktop.png'));
   const hasMobilePng = Boolean(lead?.dossier?.files.some((f) => f.name === 'preview-mobile.png'));
+  const combinedFolderFiles = [
+    ...(lead?.dossier?.files ?? []),
+    ...(lead?.pricing?.files ?? []),
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-[1px]">
@@ -349,7 +354,7 @@ export function LeadDrawer({ leadId, onClose, onChanged, onNotify }: LeadDrawerP
           </div>
 
           {!loading && lead && (
-            <div className="flex gap-1 px-5">
+            <div className="flex gap-1 px-5 overflow-x-auto">
               <DrawerTabButton
                 active={activeTab === 'summary'}
                 onClick={() => setActiveTab('summary')}
@@ -360,6 +365,12 @@ export function LeadDrawer({ leadId, onClose, onChanged, onNotify }: LeadDrawerP
                 onClick={openDossierTabWithInferredBlocks}
                 label="Pasta & Materiais"
                 badge={lead.dossier ? 'Pronto' : undefined}
+              />
+              <DrawerTabButton
+                active={activeTab === 'pricing'}
+                onClick={() => setActiveTab('pricing')}
+                label="Valores"
+                badge={lead.pricing ? 'Pronto' : undefined}
               />
               <DrawerTabButton
                 active={activeTab === 'audit_crm'}
@@ -865,10 +876,10 @@ export function LeadDrawer({ leadId, onClose, onChanged, onNotify }: LeadDrawerP
                     {/* Folder file explorer */}
                     <section className="space-y-2">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Arquivos salvos na pasta ({lead.dossier.files.length})
+                        Arquivos salvos na pasta ({combinedFolderFiles.length})
                       </h4>
                       <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
-                        {lead.dossier.files.map((file) => (
+                        {combinedFolderFiles.map((file) => (
                           <div key={file.name} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
                             <div className="flex items-center gap-2.5 min-w-0">
                               <DossierFileIcon kind={file.kind} />
@@ -902,6 +913,19 @@ export function LeadDrawer({ leadId, onClose, onChanged, onNotify }: LeadDrawerP
                   </>
                 )}
               </div>
+            )}
+
+            {/* ==================== TAB 3: VALORES & ORCAMENTO ==================== */}
+            {activeTab === 'pricing' && (
+              <PricingTab
+                lead={lead}
+                onLeadUpdated={(updated) => {
+                  applyLeadState(updated);
+                  onChanged();
+                }}
+                onNotify={onNotify}
+                onOpenWhatsApp={handleOpenWhatsAppAndMarkContacted}
+              />
             )}
 
             {/* ==================== TAB 3: AUDIT & CRM ==================== */}
@@ -1201,7 +1225,7 @@ function DrawerTabButton({
     <button
       type="button"
       onClick={onClick}
-      className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition inline-flex items-center gap-1.5 cursor-pointer ${
+      className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
         active
           ? 'border-indigo-600 text-indigo-700'
           : 'border-transparent text-slate-500 hover:text-slate-800'

@@ -5,6 +5,7 @@ import type {
   CrmStatus,
   DashboardStats,
   GenerateDossierInput,
+  GeneratePricingInput,
   JobEventPayload,
   Lead,
   LeadFilters,
@@ -126,6 +127,13 @@ export const api = {
     }),
   deleteDossier: (id: number) =>
     request<{ ok: boolean }>(`/api/leads/${id}/dossier`, { method: 'DELETE' }),
+  generatePricing: (id: number, input: GeneratePricingInput) =>
+    request<Lead>(`/api/leads/${id}/pricing`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deletePricing: (id: number) =>
+    request<{ ok: boolean }>(`/api/leads/${id}/pricing`, { method: 'DELETE' }),
   dossierFileUrl: (id: number, filename: string, download = false, cacheBust?: string) => {
     const params = new URLSearchParams();
     if (download) params.set('download', '1');

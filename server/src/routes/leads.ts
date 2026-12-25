@@ -16,6 +16,7 @@ import { classifyWebsiteUrl } from '../services/auditor.js';
 import { leadsToCsv } from '../services/csv.js';
 import type { DossierService } from '../services/dossier.js';
 import type { JobQueue } from '../services/jobQueue.js';
+import type { PricingService } from '../services/pricing.js';
 import { calculateLeadScore } from '../services/scoring.js';
 import { buildZipBuffer } from '../services/zip.js';
 
@@ -57,6 +58,11 @@ const generateDossierSchema = z.object({
   includeSitePreview: z.boolean().optional(),
   includeAutomationFlow: z.boolean().optional(),
   includeReviewReplies: z.boolean().optional(),
+});
+
+const generatePricingSchema = z.object({
+  positioning: z.enum(['ENTRY', 'MARKET', 'PREMIUM']).optional(),
+  customScope: z.string().max(2000).optional(),
 });
 
 function parseFilters(query: Record<string, unknown>): LeadFilters {
@@ -107,6 +113,7 @@ export function registerLeadRoutes(
   repo: LeadRepository,
   queue: JobQueue,
   dossiers: DossierService,
+  pricing: PricingService,
 ): void {
   app.get('/api/leads', async (req) => {
     const filters = parseFilters(req.query as Record<string, unknown>);
@@ -199,7 +206,7 @@ export function registerLeadRoutes(
   app.delete('/api/leads/:id', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
-    dossiers.deleteForLead(id);
+    dossiers.removeEntireLeadFolder(id);
     const deleted = repo.deleteLead(id);
     if (!deleted) return reply.code(404).send({ error: 'Lead não encontrado.' });
     return { ok: true };
@@ -262,8 +269,10 @@ export function registerLeadRoutes(
     const disposition = forceDownload ? 'attachment' : 'inline';
     const downloadName =
       resolved.fileInfo.name === 'diagnostico.pdf'
-        ? `${resolved.dossier.folderName}-diagnostico.pdf`
-        : resolved.fileInfo.name;
+        ? `${resolved.folderName}-diagnostico.pdf`
+        : resolved.fileInfo.name === 'proposta-valores.pdf'
+          ? `${resolved.folderName}-proposta-valores.pdf`
+          : resolved.fileInfo.name;
 
     const buffer = fs.readFileSync(resolved.fullPath);
     return reply
@@ -292,6 +301,30 @@ export function registerLeadRoutes(
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
     dossiers.deleteForLead(id);
+    return { ok: true };
+  });
+
+  app.post('/api/leads/:id/pricing', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+    const parsed = generatePricingSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Parâmetros inválidos para gerar orçamento.' });
+    }
+    try {
+      const lead = await pricing.generateForLead(id, parsed.data);
+      return lead;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = msg.includes('não encontrado') ? 404 : 502;
+      return reply.code(status).send({ error: msg });
+    }
+  });
+
+  app.delete('/api/leads/:id/pricing', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });
+    pricing.deleteForLead(id);
     return { ok: true };
   });
 
@@ -352,7 +385,7 @@ export function registerLeadRoutes(
     }
     let deleted = 0;
     for (const id of parsed.data.ids) {
-      dossiers.deleteForLead(id);
+      dossiers.removeEntireLeadFolder(id);
       if (repo.deleteLead(id)) deleted++;
     }
     return { deleted };

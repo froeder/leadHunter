@@ -137,6 +137,18 @@ export function runMigrations(db: DatabaseSync): void {
       FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS lead_pricing (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL UNIQUE,
+      positioning TEXT NOT NULL DEFAULT 'MARKET',
+      folder_name TEXT NOT NULL,
+      recommendation_json TEXT NOT NULL,
+      files_json TEXT NOT NULL DEFAULT '[]',
+      model_used TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

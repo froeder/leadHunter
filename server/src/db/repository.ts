@@ -18,8 +18,11 @@ import {
   type LeadDossier,
   type LeadFilters,
   type LeadInsight,
+  type LeadPricing,
   type OpportunityType,
   type PaginatedLeads,
+  type PricingPositioning,
+  type PricingRecommendation,
   type ReviewSample,
   type ScoreReason,
   type SearchJob,
@@ -49,6 +52,7 @@ export interface UpsertLeadData {
 export type SaveAuditData = Omit<LeadAudit, 'id' | 'leadId' | 'auditedAt'>;
 export type SaveInsightData = Omit<LeadInsight, 'id' | 'leadId' | 'createdAt'>;
 export type SaveDossierData = Omit<LeadDossier, 'id' | 'leadId' | 'createdAt'>;
+export type SavePricingData = Omit<LeadPricing, 'id' | 'leadId' | 'createdAt'>;
 
 type Row = Record<string, unknown>;
 
@@ -545,6 +549,40 @@ export class LeadRepository {
     return Number(res.changes) > 0;
   }
 
+  savePricing(leadId: number, pricing: SavePricingData): LeadPricing {
+    const now = nowIso();
+    this.db
+      .prepare(`
+        INSERT INTO lead_pricing (
+          lead_id, positioning, folder_name, recommendation_json, files_json, model_used, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(lead_id) DO UPDATE SET
+          positioning = excluded.positioning,
+          folder_name = excluded.folder_name,
+          recommendation_json = excluded.recommendation_json,
+          files_json = excluded.files_json,
+          model_used = excluded.model_used,
+          created_at = excluded.created_at
+      `)
+      .run(
+        leadId,
+        pricing.positioning,
+        pricing.folderName,
+        JSON.stringify(pricing.recommendation),
+        JSON.stringify(pricing.files),
+        pricing.modelUsed,
+        now,
+      );
+
+    this.db.prepare('UPDATE leads SET updated_at = ? WHERE id = ?').run(now, leadId);
+    return this.getPricingByLeadId(leadId)!;
+  }
+
+  deletePricing(leadId: number): boolean {
+    const res = this.db.prepare('DELETE FROM lead_pricing WHERE lead_id = ?').run(leadId);
+    return Number(res.changes) > 0;
+  }
+
   updateLeadScore(
     leadId: number,
     score: number,
@@ -841,6 +879,13 @@ export class LeadRepository {
     return row ? this.mapDossierRow(row) : null;
   }
 
+  private getPricingByLeadId(leadId: number): LeadPricing | null {
+    const row = this.db
+      .prepare('SELECT * FROM lead_pricing WHERE lead_id = ?')
+      .get(leadId) as Row | undefined;
+    return row ? this.mapPricingRow(row) : null;
+  }
+
   private hydrateLeads(rows: Row[]): Lead[] {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => Number(r.id));
@@ -868,6 +913,14 @@ export class LeadRepository {
       .all(...ids) as Row[];
     for (const r of dossierRows) {
       dossiersMap.set(Number(r.lead_id), this.mapDossierRow(r));
+    }
+
+    const pricingMap = new Map<number, LeadPricing>();
+    const pricingRows = this.db
+      .prepare(`SELECT * FROM lead_pricing WHERE lead_id IN (${placeholders})`)
+      .all(...ids) as Row[];
+    for (const r of pricingRows) {
+      pricingMap.set(Number(r.lead_id), this.mapPricingRow(r));
     }
 
     const tagsMap = new Map<number, string[]>();
@@ -913,6 +966,7 @@ export class LeadRepository {
         audit: auditsMap.get(id) ?? null,
         insight: insightsMap.get(id) ?? null,
         dossier: dossiersMap.get(id) ?? null,
+        pricing: pricingMap.get(id) ?? null,
       };
     });
   }
@@ -1031,6 +1085,29 @@ export class LeadRepository {
         automationFlow: null,
         deliveryMessage: '',
         followupMessage: '',
+      }),
+      files: safeJsonParse<DossierFileInfo[]>(row.files_json, []),
+      modelUsed: String(row.model_used),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  private mapPricingRow(row: Row): LeadPricing {
+    return {
+      id: Number(row.id),
+      leadId: Number(row.lead_id),
+      positioning: String(row.positioning) as PricingPositioning,
+      folderName: String(row.folder_name),
+      recommendation: safeJsonParse<PricingRecommendation>(row.recommendation_json, {
+        regionLabel: '',
+        marketContext: '',
+        estimatedClientTicket: '',
+        roiArgument: '',
+        models: [],
+        itemizedBreakdown: [],
+        objectionHandlers: [],
+        proposalWhatsappMessage: '',
+        negotiationTips: [],
       }),
       files: safeJsonParse<DossierFileInfo[]>(row.files_json, []),
       modelUsed: String(row.model_used),
