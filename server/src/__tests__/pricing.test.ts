@@ -8,6 +8,7 @@ import { createApp } from '../app.js';
 import type { ServerConfig } from '../config.js';
 import type { DossierRenderAdapter } from '../services/dossier.js';
 import type { ProposalPdfRenderer } from '../services/pricing.js';
+import { renderCommercialProposalHtml } from '../services/pricingTemplates.js';
 
 const tmpDirs: string[] = [];
 const contexts: AppContext[] = [];
@@ -102,6 +103,11 @@ describe('Regional Pricing & Commercial Proposal flow', () => {
                       paymentTerms: 'Entrada em 2x + mensalidade após entrega',
                       minimumTermMonths: 6,
                       deliverables: ['Site sob medida', 'Otimização Google Maps', 'Hospedagem e suporte contínuo'],
+                      items: [
+                        { name: 'ITEM_SITE', billing: 'unico', priceBrl: 600 },
+                        { name: 'ITEM_MAPS', billing: 'unico', priceBrl: 300 },
+                        { name: 'ITEM_SUPORTE', billing: 'mensal', priceBrl: 149 },
+                      ],
                       prosForSeller: 'Melhor equilíbrio entre caixa e recorrência',
                       bestWhen: 'Clínicas em crescimento que valorizam suporte.',
                     },
@@ -352,6 +358,29 @@ describe('Regional Pricing & Commercial Proposal flow', () => {
       url: `/api/leads/${lead.id}/dossier/files/proposta-valores.html`,
     });
     expect(html0.body).not.toContain('Condição especial aplicada');
+
+    // Proposta de um plano só, com preço por item fechando com o total do plano
+    expect(afterPricing.pricing.recommendation.models[2].items).toEqual([
+      { name: 'ITEM_SITE', billing: 'unico', priceBrl: 567 },
+      { name: 'ITEM_MAPS', billing: 'unico', priceBrl: 283 },
+      { name: 'ITEM_SUPORTE', billing: 'mensal', priceBrl: 149 },
+    ]);
+    const onePlan = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/leads/${lead.id}/pricing/proposal.pdf?plan=2&download=1`,
+    });
+    expect(onePlan.statusCode).toBe(200);
+    expect(onePlan.headers['content-disposition']).toContain('proposta-implantacao-acompanhamento.pdf');
+    const stored = ctx.repo.getLeadById(lead.id)!;
+    const planHtml = renderCommercialProposalHtml(stored, stored.pricing!.recommendation, 2);
+    expect(planHtml).toContain('ITEM_SITE');
+    expect(planHtml).not.toContain('Projeto Fechado (Site + Google)');
+    expect(planHtml).not.toContain('SEGREDO_VENDEDOR');
+    const badPlan = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/leads/${lead.id}/pricing/proposal.pdf?plan=9`,
+    });
+    expect(badPlan.statusCode).toBe(404);
 
     // 9. Deleting pricing removes only pricing files, keeping dossier intact
     const delPricing = await ctx.app.inject({

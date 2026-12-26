@@ -138,6 +138,8 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(input),
     }),
+  planProposalUrl: (id: number, plan: number, download: boolean) =>
+    `/api/leads/${id}/pricing/proposal.pdf?plan=${plan}${download ? '&download=1' : ''}`,
   deletePricing: (id: number) =>
     request<{ ok: boolean }>(`/api/leads/${id}/pricing`, { method: 'DELETE' }),
   dossierFileUrl: (id: number, filename: string, download = false, cacheBust?: string) => {

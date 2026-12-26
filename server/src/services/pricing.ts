@@ -5,6 +5,7 @@ import {
   OPPORTUNITY_LABELS,
   WEBSITE_KIND_LABELS,
   clampDiscountPercent,
+  distributeBrl,
   type AppSettings,
   type DossierFileInfo,
   type GeneratePricingInput,
@@ -12,6 +13,7 @@ import {
   type PricingDiscountScope,
   type PricingModelKind,
   type PricingModelOption,
+  type PricingPlanItem,
   type PricingPositioning,
   type PricingRecommendation,
   type UpdatePricingInput,
@@ -83,6 +85,36 @@ function num(v: unknown, fallback = 0): number {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
 }
 
+/**
+ * Ajusta os preços dos itens para que fechem com os valores do plano. Se o modelo
+ * não detalhar toda cobrança do plano, descarta os itens em vez de inventar preços.
+ */
+function parsePlanItems(raw: unknown, setupBrl: number, monthlyBrl: number): PricingPlanItem[] {
+  const parsed: PricingPlanItem[] = (Array.isArray(raw) ? raw : [])
+    .map((entry) => {
+      const obj = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      return {
+        name: String(obj.name ?? '').trim(),
+        billing: String(obj.billing ?? '').toLowerCase().includes('mens')
+          ? ('mensal' as const)
+          : ('unico' as const),
+        priceBrl: num(obj.priceBrl, 0),
+      };
+    })
+    .filter((i) => i.name.length > 0 && i.priceBrl > 0)
+    .slice(0, 12);
+
+  const result: PricingPlanItem[] = [];
+  for (const [billing, total] of [['unico', setupBrl], ['mensal', monthlyBrl]] as const) {
+    if (total <= 0) continue;
+    const group = parsed.filter((i) => i.billing === billing);
+    if (group.length === 0) return [];
+    const prices = distributeBrl(total, group.map((i) => i.priceBrl));
+    result.push(...group.map((i, idx) => ({ ...i, priceBrl: prices[idx] })));
+  }
+  return result;
+}
+
 const VALID_KINDS = new Set<PricingModelKind>(['ONE_TIME', 'SUBSCRIPTION', 'HYBRID', 'ENTRY_DOOR']);
 
 export async function generatePricingWithLlm(
@@ -128,6 +160,7 @@ IMPORTANTE:
   2) "SUBSCRIPTION": Serviço por Mensalidade (modelo assinatura / "Site + Gestão como Serviço", sem taxa de entrada alta ou entrada zero, com recorrência mensal e permanência sugerida)
   3) "HYBRID": Híbrido (implantação + mensalidade acessível de manutenção/Google/automação — normalmente o mais equilibrado)
   4) "ENTRY_DOOR": Porta de Entrada (pacote enxuto de baixo atrito caso o cliente ache os pacotes principais caros)
+- Em cada opção, "items" detalha o preço de cada item do plano: a soma dos itens "unico" deve ser igual a setupPriceBrl e a soma dos itens "mensal" igual a monthlyPriceBrl.
 - Marque apenas UMA opção como "recommended": true (a mais inteligente para este lead específico).
 - Todos os valores numéricos em reais inteiros (ex: 1200, 197, 450). Sem símbolos nos campos numéricos.
 - NÃO inclua nome/telefone/agência pessoal na proposta.
@@ -150,6 +183,9 @@ Responda EXCLUSIVAMENTE em JSON válido seguindo exatamente este schema:
       "paymentTerms": "ex: 50% entrada + 50% na entrega, ou 3x sem juros / 5% off no Pix",
       "minimumTermMonths": null | 6 | 12,
       "deliverables": ["3 a 5 entregáveis objetivos inclusos nesta modalidade"],
+      "items": [
+        { "name": "item incluso neste plano", "billing": "unico" | "mensal", "priceBrl": 0 }
+      ],
       "prosForSeller": "por que esta opção é boa (ou ponto de atenção) para você",
       "bestWhen": "quando apresentar esta opção ao cliente"
     }
@@ -276,6 +312,7 @@ Responda EXCLUSIVAMENTE em JSON válido seguindo exatamente este schema:
         paymentTerms: String(obj.paymentTerms ?? '').trim() || '50% na aprovação e 50% na entrega',
         minimumTermMonths,
         deliverables: deliverables.length > 0 ? deliverables : ['Entrega personalizada conforme diagnóstico'],
+        items: parsePlanItems(obj.items, num(obj.setupPriceBrl, 0), num(obj.monthlyPriceBrl, 0)),
         prosForSeller: String(obj.prosForSeller ?? '').trim(),
         bestWhen: String(obj.bestWhen ?? '').trim(),
       };
@@ -534,6 +571,30 @@ export class PricingService {
     });
 
     return this.repo.getLeadById(leadId)!;
+  }
+
+  /** Gera na hora a proposta do cliente contendo apenas o plano escolhido. */
+  async renderPlanProposal(
+    leadId: number,
+    planIndex: number,
+  ): Promise<{ pdf: Buffer; fileName: string }> {
+    const lead = this.repo.getLeadById(leadId);
+    const plan = lead?.pricing?.recommendation.models[planIndex];
+    if (!lead?.pricing || !plan) {
+      throw new Error('Plano não encontrado.');
+    }
+    const html = renderCommercialProposalHtml(lead, lead.pricing.recommendation, planIndex);
+    const slug =
+      plan.name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || `plano-${planIndex + 1}`;
+    return {
+      pdf: await this.pdfRenderer.renderPdf(html),
+      fileName: `${lead.pricing.folderName}-proposta-${slug}.pdf`,
+    };
   }
 
   deleteForLead(leadId: number): boolean {

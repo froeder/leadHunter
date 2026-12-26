@@ -76,6 +76,8 @@ export function PricingTab({ lead, onLeadUpdated, onNotify, onOpenWhatsApp }: Pr
     lead.pricing?.positioning ?? 'MARKET',
   );
   const [customScope, setCustomScope] = useState('');
+  // null = todos os planos (PDF salvo na pasta do lead)
+  const [pdfPlan, setPdfPlan] = useState<number | null>(null);
   const [generating, setGenerating] = useState(false);
   const [savingDiscount, setSavingDiscount] = useState(false);
 
@@ -101,6 +103,10 @@ export function PricingTab({ lead, onLeadUpdated, onNotify, onOpenWhatsApp }: Pr
     setDiscountReason(lead.pricing?.recommendation.discountReason ?? '');
     setProposalMsgDraft(lead.pricing?.recommendation.proposalWhatsappMessage ?? '');
   }, [lead.id, lead.pricing?.createdAt]);
+
+  useEffect(() => {
+    setPdfPlan(null);
+  }, [lead.id]);
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -195,6 +201,12 @@ export function PricingTab({ lead, onLeadUpdated, onNotify, onOpenWhatsApp }: Pr
       discountScope !== savedDiscountScope ||
       discountReason.trim() !== savedDiscountReason ||
       proposalMsgDraft.trim() !== savedProposalMsg);
+
+  const selectedPlan = pdfPlan === null ? undefined : rec?.models[pdfPlan];
+  const proposalUrl = (download: boolean) =>
+    selectedPlan
+      ? api.planProposalUrl(lead.id, pdfPlan!, download)
+      : api.dossierFileUrl(lead.id, 'proposta-valores.pdf', download, pricing?.createdAt);
 
   const recommendedModel = rec?.models.find((m) => m.recommended) ?? rec?.models[0] ?? null;
   const recommendedPrices = recommendedModel
@@ -317,15 +329,37 @@ export function PricingTab({ lead, onLeadUpdated, onNotify, onOpenWhatsApp }: Pr
               )}
             </div>
 
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              Plano no PDF do cliente
+              <select
+                value={pdfPlan ?? ''}
+                onChange={(e) => setPdfPlan(e.target.value === '' ? null : Number(e.target.value))}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold normal-case tracking-normal text-slate-800 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="">Todos os planos</option>
+                {rec.models.map((m, idx) => (
+                  <option key={`${m.kind}-${idx}`} value={idx}>
+                    {m.name} ({m.badge})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedPlan && !selectedPlan.items?.length && (
+              <p className="text-[11px] text-amber-700">
+                Este estudo não tem preço por item: o PDF sai com o valor do plano e a lista do que está incluso.
+                Para detalhar, use "Recalcular Valores" (os valores podem mudar).
+              </p>
+            )}
+
             <div className="flex flex-wrap gap-2">
               <a
-                href={api.dossierFileUrl(lead.id, 'proposta-valores.pdf', true, pricing.createdAt)}
+                href={proposalUrl(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-bold text-white shadow-xs"
               >
                 <Download className="h-4 w-4" /> Baixar Proposta PDF (p/ Cliente)
               </a>
               <a
-                href={api.dossierFileUrl(lead.id, 'proposta-valores.pdf', false, pricing.createdAt)}
+                href={proposalUrl(false)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800"

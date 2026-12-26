@@ -346,6 +346,26 @@ export function registerLeadRoutes(
     }
   });
 
+  app.get('/api/leads/:id/pricing/proposal.pdf', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const query = req.query as Record<string, unknown>;
+    const plan = typeof query.plan === 'string' && /^\d+$/.test(query.plan) ? Number(query.plan) : null;
+    if (!Number.isInteger(id) || plan === null) {
+      return reply.code(400).send({ error: 'Lead ou plano inválido.' });
+    }
+    try {
+      const { pdf, fileName } = await pricing.renderPlanProposal(id, plan);
+      const disposition = query.download === '1' ? 'attachment' : 'inline';
+      return reply
+        .header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', `${disposition}; filename="${fileName}"`)
+        .send(pdf);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return reply.code(msg.includes('não encontrado') ? 404 : 500).send({ error: msg });
+    }
+  });
+
   app.delete('/api/leads/:id/pricing', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'ID inválido.' });

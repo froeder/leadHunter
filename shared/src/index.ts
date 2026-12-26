@@ -209,6 +209,12 @@ export type PricingModelKind = 'ONE_TIME' | 'SUBSCRIPTION' | 'HYBRID' | 'ENTRY_D
 
 export type PricingDiscountScope = 'ALL' | 'SETUP_ONLY';
 
+export interface PricingPlanItem {
+  name: string;
+  billing: 'unico' | 'mensal';
+  priceBrl: number;
+}
+
 export interface PricingModelOption {
   kind: PricingModelKind;
   name: string;
@@ -220,6 +226,8 @@ export interface PricingModelOption {
   paymentTerms: string;
   minimumTermMonths: number | null;
   deliverables: string[];
+  /** Preço de cada item do plano. Ausente em estudos gerados antes deste campo. */
+  items?: PricingPlanItem[];
   prosForSeller: string;
   bestWhen: string;
 }
@@ -305,6 +313,26 @@ export function applyDiscountBrl(baseBrl: number, discountPercent: number): numb
   const safeBase = Math.max(0, Math.round(baseBrl));
   if (pct <= 0 || safeBase <= 0) return safeBase;
   return Math.max(0, Math.round(safeBase * (1 - pct / 100)));
+}
+
+/**
+ * Reparte `totalBrl` entre os pesos informados, em reais inteiros, garantindo que
+ * a soma das partes seja exatamente o total (método dos maiores restos).
+ */
+export function distributeBrl(totalBrl: number, weights: number[]): number[] {
+  const total = Math.max(0, Math.round(totalBrl));
+  const sum = weights.reduce((acc, w) => acc + Math.max(0, w), 0);
+  if (sum <= 0) return weights.map(() => 0);
+
+  const exact = weights.map((w) => (total * Math.max(0, w)) / sum);
+  const parts = exact.map(Math.floor);
+  const remainder = total - parts.reduce((acc, v) => acc + v, 0);
+  exact
+    .map((v, i) => ({ i, frac: v - parts[i] }))
+    .sort((a, b) => b.frac - a.frac)
+    .slice(0, remainder)
+    .forEach(({ i }) => (parts[i] += 1));
+  return parts;
 }
 
 export function computeDiscountedModelPrices(

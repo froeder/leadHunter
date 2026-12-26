@@ -3,6 +3,7 @@ import {
   clampDiscountPercent,
   computeDiscountedModelPrices,
   computeItemizedTotals,
+  distributeBrl,
   type Lead,
   type PricingDiscountScope,
   type PricingPositioning,
@@ -43,6 +44,7 @@ const POSITIONING_LABELS: Record<PricingPositioning, string> = {
 export function renderCommercialProposalHtml(
   lead: Lead,
   rec: PricingRecommendation,
+  planIndex?: number,
 ): string {
   const today = new Date().toLocaleDateString('pt-BR', {
     day: '2-digit',
@@ -55,7 +57,8 @@ export function renderCommercialProposalHtml(
   const discountReason = (rec.discountReason ?? '').trim();
 
   // Show the primary commercial options cleanly for the client
-  const clientModels = rec.models.slice(0, 4);
+  const selected = planIndex === undefined ? undefined : rec.models[planIndex];
+  const clientModels = selected ? [selected] : rec.models.slice(0, 4);
 
   const cardsHtml = clientModels
     .map((m) => {
@@ -100,15 +103,37 @@ export function renderCommercialProposalHtml(
         .map((d) => `<li><span class="ck">✓</span><span>${esc(d)}</span></li>`)
         .join('');
 
+      // Na proposta de um plano só, cada item aparece com o seu preço (já com desconto).
+      let detailHtml = `<ul class="deliverables">${deliverables}</ul>`;
+      if (selected && m.items?.length) {
+        const sections = (
+          [
+            ['unico', 'Pagamento único', p.finalSetupBrl, ''],
+            ['mensal', 'Mensalidade', p.finalMonthlyBrl, '/mês'],
+          ] as const
+        )
+          .map(([billing, title, total, suffix]) => {
+            const group = m.items!.filter((i) => i.billing === billing);
+            if (group.length === 0) return '';
+            const prices = distributeBrl(total, group.map((i) => i.priceBrl));
+            const rows = group
+              .map((i, idx) => `<tr><td>${esc(i.name)}</td><td>${formatBrl(prices[idx])}${suffix}</td></tr>`)
+              .join('');
+            return `<table class="items"><thead><tr><th>${title}</th><th>Valor</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>Total</td><td>${formatBrl(total)}${suffix}</td></tr></tfoot></table>`;
+          })
+          .join('');
+        detailHtml = `<div class="items-wrap">${sections}</div>`;
+      }
+
       return `
-        <div class="option-card ${m.recommended ? 'featured' : ''}">
+        <div class="option-card ${m.recommended && !selected ? 'featured' : ''}">
           <div class="opt-head">
             <span class="opt-badge">${esc(m.badge)}</span>
-            ${m.recommended ? '<span class="rec-tag">Mais recomendado</span>' : ''}
+            ${m.recommended && !selected ? '<span class="rec-tag">Mais recomendado</span>' : ''}
           </div>
           <h3>${esc(m.name)}</h3>
           <div class="price-box">${priceMain}${savingsLine}</div>
-          <ul class="deliverables">${deliverables}</ul>
+          ${detailHtml}
           <div class="terms">
             <div><strong>Condições:</strong> ${esc(m.paymentTerms)}</div>
             ${m.minimumTermMonths ? `<div><strong>Permanência sugerida:</strong> ${m.minimumTermMonths} meses</div>` : ''}
@@ -207,6 +232,8 @@ export function renderCommercialProposalHtml(
       gap: 12px;
       margin-bottom: 16px;
     }
+    .grid.single { grid-template-columns: 1fr; }
+    .grid.single .option-card { page-break-inside: auto; }
     .option-card {
       border: 1px solid #cbd5e1;
       border-radius: 14px;
@@ -280,6 +307,13 @@ export function renderCommercialProposalHtml(
     .price-total { font-size: 10px; color: #047857; margin-top: 4px; padding-top: 4px; border-top: 1px dashed #cbd5e1; }
     .deliverables { list-style: none; display: grid; gap: 5px; margin-bottom: 10px; flex: 1; }
     .deliverables li { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; color: #334155; }
+    .items-wrap { flex: 1; margin-bottom: 10px; }
+    .items { width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 11px; color: #334155; }
+    .items tr { page-break-inside: avoid; }
+    .items th, .items td { padding: 5px 4px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    .items th:last-child, .items td:last-child { text-align: right; white-space: nowrap; }
+    .items th { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; }
+    .items tfoot td { font-weight: 800; color: #0f172a; border-bottom: none; }
     .ck { color: #10b981; font-weight: 800; flex-shrink: 0; }
     .terms {
       border-top: 1px solid #e2e8f0;
@@ -316,7 +350,11 @@ export function renderCommercialProposalHtml(
       <span>${esc(today)}</span>
     </div>
     <h1>Proposta Sob Medida — ${esc(lead.name)}</h1>
-    <p>Formatos flexíveis pensados para ${esc(lead.city || rec.regionLabel)} — escolha entre projeto fechado, mensalidade ou formato híbrido.</p>
+    <p>${
+      selected
+        ? `Plano ${esc(selected.name)}, pensado para ${esc(lead.city || rec.regionLabel)}.`
+        : `Formatos flexíveis pensados para ${esc(lead.city || rec.regionLabel)} — escolha entre projeto fechado, mensalidade ou formato híbrido.`
+    }</p>
   </div>
 
   <div class="roi-box">
@@ -326,10 +364,10 @@ export function renderCommercialProposalHtml(
 
   ${discountBannerHtml}
 
-  <div class="grid">${cardsHtml}</div>
+  <div class="grid ${selected ? 'single' : ''}">${cardsHtml}</div>
 
   <div class="notes">
-    <strong>Observação:</strong> Os formatos acima podem ser ajustados conforme a prioridade atual de ${esc(lead.name)}.
+    <strong>Observação:</strong> ${selected ? 'O plano acima pode ser ajustado' : 'Os formatos acima podem ser ajustados'} conforme a prioridade atual de ${esc(lead.name)}.
     Validade estimada desta proposta: 15 dias a partir da emissão.
   </div>
 
